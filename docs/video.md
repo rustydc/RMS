@@ -93,6 +93,13 @@ file whose keyframes are closer together than that is converted when sought in.
   screen), reports its position on the page's clock, starts at the named moment and nudges
   the playback rate for sync corrections.
 
+Both make sync corrections only by playing a little faster or slower, never by a seek or a
+pause.  A video's stream is sent once: a seek makes a browser ask for it again, which the
+server can't answer, and the error ends the video for the whole group; and where a seek does
+find its data, the picture stands still meanwhile and ends up further behind.  (The web
+player did seek for differences over a quarter of a second, which a second screen in the
+group makes likely: two browsers, or a browser and a Chromecast, mostly froze.)
+
 Squeezeboxes, UPnP renderers and AirPlay speakers get the sound.  A group without a video
 player just plays the sound.
 
