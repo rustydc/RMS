@@ -17,9 +17,15 @@ import { h, icon, setIcon, fmtTime, storage, toast } from './util.js';
 export const VIDEO_FORMAT = 'mp4v';
 
 const THEATRE = 'rms.videoTheatre';
-/** Sync adjustments up to this many ms are made by playing 5% faster or slower. */
-const NUDGE_MAX = 250;
+/** Sync adjustments are made by playing faster or slower: by 5% at least, */
 const NUDGE = 0.05;
+/** by as much as it takes to be done in this many seconds, */
+const CORRECT_OVER = 8;
+/** and at most at twice or at half the speed. */
+const NUDGE_FASTEST = 1;
+const NUDGE_SLOWEST = 0.5;
+/** Differences under this many ms are left alone. */
+const NUDGE_FROM = 30;
 
 /** Whether this browser plays the server's video streams. */
 export function videoSupported() {
@@ -204,22 +210,25 @@ export function createVideoPlayer(options) {
     if (video) video.playbackRate = 1;
   }
 
-  /** Get `ms` ahead (positive) or let the others catch up (negative). */
+  /**
+   * Get `ms` ahead (positive) or let the others catch up (negative), by playing faster or
+   * slower for a while: 5% for a little, up to twice (or half) the speed for seconds, so
+   * that any correction is made in about CORRECT_OVER seconds.  The server measures again
+   * meanwhile, and its next correction replaces this one.
+   *
+   * Never by a seek or a pause.  The stream is one the server sends once: a seek makes the
+   * browser ask for it again, which fails and ends the video for the whole sync group; and
+   * even where it finds the data, the picture stands still while it does, and is then
+   * further behind than before.
+   */
   function adjust(ms) {
-    if (!loaded || video.paused) return;
+    // (under a frame's length: the measuring is no finer than that, and nobody sees it)
+    if (!loaded || video.paused || Math.abs(ms) < NUDGE_FROM) return;
     endNudge();
-    const size = Math.abs(ms);
-    if (size <= NUDGE_MAX) {
-      video.playbackRate = ms > 0 ? 1 + NUDGE : 1 - NUDGE;
-      nudgeTimer = setTimeout(endNudge, size / NUDGE);
-    } else if (ms > 0) {
-      // as far as it has loaded
-      const end = video.buffered.length ? video.buffered.end(video.buffered.length - 1) : 0;
-      video.currentTime = Math.min(video.currentTime + ms / 1000, Math.max(video.currentTime, end - 0.5));
-    } else {
-      video.pause();
-      nudgeTimer = setTimeout(() => { nudgeTimer = null; if (loaded) play(); }, size);
-    }
+    const secs = Math.abs(ms) / 1000;
+    const step = Math.min(ms > 0 ? NUDGE_FASTEST : NUDGE_SLOWEST, Math.max(NUDGE, secs / CORRECT_OVER));
+    video.playbackRate = ms > 0 ? 1 + step : 1 - step;
+    nudgeTimer = setTimeout(endNudge, (secs / step) * 1000);
   }
 
   /**
