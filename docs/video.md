@@ -30,12 +30,14 @@ own stream it is, so the server's sync (a start at a named moment, then small co
 keeps a TV's picture and the kitchen speaker's sound together the way it keeps two speakers
 together.  Nothing about sync is special to video.
 
-One thing is evened out when the streams are made.  A copied picture with B-frames starts
-its MP4 a few frames late (the frames' reorder delay: `has_b_frames` frames, 80 ms for two
-at 25 fps), and the stream's own sound with it.  The sound-only stream is delayed by as much
-(`video::sound_delay`, ffmpeg's `adelay`) when a player shows the picture, so position *t*
-of either stream is the same moment of the film.  A converted picture is encoded without
-B-frames and needs none of that.
+One thing is evened out when the streams are made.  The stream with the picture plays a
+little later than a sound-only stream of the same video, by where its MP4's timestamps
+start: at least the AAC encoder's lead-in (21 ms); for a copied picture with B-frames its
+frames' reorder delay (`has_b_frames` frames, 80 ms for two at 25 fps), less the file's own
+negative start time when it plays from its beginning; for a converted picture about half a
+frame more, from being put on its frame grid.  The sound-only stream is delayed by as much
+(`video::sound_delay`, ffmpeg's `adelay`) when a player shows the picture, so position *t* of
+either stream is the same moment of the film.
 
 ```
                        ┌─ ffmpeg (audio only) ─ shared ─┬─ Squeezebox
@@ -216,6 +218,13 @@ For Chromecasts, two halves stand in for a TV:
 * **The receiver's side**, in Chromium: `receiver/?dev&video&src=<a stream>&subs=<WebVTT>`
   puts a video through what a `LOAD` of one goes through.  Run against a server's stream
   and subtitle track from another origin, as on a TV, it shows the picture and the cues.
+
+How close sound and picture are was measured with squeezelite playing the sound (its
+samples taken from its standard output at 44.1 kHz by the clock, in place of a sound card)
+beside a browser showing the picture, on a clip with a flash and a beep every two seconds.
+Over 100 seconds there was no drift; the beep came between 0 and 50 ms after the flash across
+a copied picture, a converted one and a seek, of which about 25 ms is the stand-in sound
+card's own.  That is within a frame, and as fine as this way of measuring goes.
 
 Not run on real hardware:
 

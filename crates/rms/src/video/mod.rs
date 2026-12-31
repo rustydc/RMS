@@ -450,16 +450,36 @@ pub fn stream_args(server: &Server, path: &Path, v: &VideoInfo, plan: Plan) -> V
     a
 }
 
+/// The lead-in of the AAC sound in the stream with the picture (1024 samples at 48 kHz):
+/// everything in that stream is at least this late.
+const AAC_LEAD_IN: f64 = 1024.0 / 48000.0;
+
+/// Half a frame at 25 frames a second: see [`sound_delay`].
+const CONVERTED_GRID: f64 = 0.02;
+
 /// How much later than a sound-only stream of the same video the stream with the picture
-/// plays (seconds): a copied picture with B-frames starts after its frames' reorder delay,
-/// and the stream's own sound with it.  The players without a screen get their sound
-/// delayed by as much, so the group stays together.
+/// plays (seconds).  The players without a screen get their sound delayed by as much, so
+/// the group stays together.
+///
+/// The MP4 starts where its earliest timestamp is: the AAC encoder's lead-in, or, for a
+/// copied picture with B-frames, its frames' reorder delay, which is longer.  Played from
+/// its beginning, a file whose sound starts before its picture (a negative start time, as
+/// Matroska files with AAC have) is that much less late: the sound-only stream starts at
+/// the same early moment.  (Measured with ffmpeg 6.1 on files of 24 to 60 frames a second,
+/// with and without B-frames, in Matroska and MP4; and with squeezelite beside a browser.)
 pub fn sound_delay(v: &VideoInfo, plan: Plan) -> f64 {
-    if plan.copy {
-        v.reorder_delay
-    } else {
-        0.0
+    if !plan.copy {
+        // A converted picture is also put on its frame grid, which sets it back by part
+        // of a frame, depending on where the file's first frame falls (17 to 20 ms were
+        // measured at 25 frames a second): half a frame of the usual rates.
+        return AAC_LEAD_IN + CONVERTED_GRID;
     }
+    let early = if plan.start > 0.0 {
+        0.0
+    } else {
+        v.start_time.min(0.0)
+    };
+    (v.reorder_delay + early).max(AAC_LEAD_IN)
 }
 
 // ------------------------------------------------------------------ posters
@@ -737,10 +757,31 @@ mod tests {
             reorder_delay: 0.08,
             id: 0,
         };
-        // the sound of a copied picture waits for its reordered frames
-        let at = |copy| Plan { copy, start: 0.0 };
-        assert_eq!(sound_delay(&h264, at(true)), 0.08);
-        assert_eq!(sound_delay(&h264, at(false)), 0.0);
+        // the sound of a copied picture waits for its reordered frames; of a converted
+        // one, for the AAC lead-in that every stream with a picture has
+        let at = |copy, start| Plan { copy, start };
+        let ms = |v: &VideoInfo, plan| (sound_delay(v, plan) * 1000.0).round();
+        assert_eq!(ms(&h264, at(true, 0.0)), 80.0);
+        assert_eq!(ms(&h264, at(false, 0.0)), 41.0);
+        // sound that starts 23 ms before the picture: less late from the beginning,
+        let early = VideoInfo {
+            start_time: -0.023,
+            ..h264.clone()
+        };
+        assert_eq!(ms(&early, at(true, 0.0)), 57.0);
+        // not after a seek;
+        assert_eq!(ms(&early, at(true, 90.0)), 80.0);
+        // and never less than the lead-in (60 frames a second, or no B-frames)
+        let fast = VideoInfo {
+            reorder_delay: 2.0 / 60.0,
+            ..early.clone()
+        };
+        assert_eq!(ms(&fast, at(true, 0.0)), 21.0);
+        let plain = VideoInfo {
+            reorder_delay: 0.0,
+            ..h264.clone()
+        };
+        assert_eq!(ms(&plain, at(true, 0.0)), 21.0);
         assert!(plays_everywhere(&h264, 1080));
         assert!(!plays_everywhere(
             &VideoInfo {
