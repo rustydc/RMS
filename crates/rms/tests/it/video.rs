@@ -308,6 +308,89 @@ async fn a_player_without_a_screen_plays_a_videos_sound() {
     assert_eq!(queue["items"][0]["format"], "vid");
 }
 
+/// A film's surround sound reaches a player without a screen as stereo with the speech in
+/// it: sent as it is, the speech is in the centre channel, which two speakers don't play.
+#[tokio::test(flavor = "multi_thread")]
+async fn surround_sound_is_mixed_down_for_a_player_without_a_screen() {
+    need_ffmpeg!();
+    let dir = tempfile::tempdir().unwrap();
+    let music = dir.path().join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    // 5.1: a low tone front left and right (the effects), a high one in the centre (speech)
+    let film = dir.path().join("Surround.mkv");
+    let out = std::process::Command::new("ffmpeg")
+        .args(["-y", "-loglevel", "error", "-f", "lavfi", "-i"])
+        .arg("testsrc=duration=4:size=320x240:rate=25")
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=300:duration=4:sample_rate=48000",
+        ])
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=3000:duration=4:sample_rate=48000",
+        ])
+        .args(["-filter_complex"])
+        .arg("[1:a][2:a]amerge=inputs=2,pan=5.1|FL=c0|FR=c0|FC=c1|LFE=0*c0|BL=0*c0|BR=0*c0[a]")
+        .args([
+            "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+        ])
+        .args(["-c:a", "ac3"])
+        .arg(&film)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let server = start_server(&music);
+    let http = server.http;
+    let mut sb = tokio::task::block_in_place(|| {
+        let mut p = FakePlayer::connect(server.slim);
+        p.expect(b"audg", Duration::from_secs(5));
+        p
+    });
+    wait_player(http, MAC_S, "squeezebox", |p| p["connected"] == true).await;
+    let url = format!("file://{}", film.display());
+    command(
+        http,
+        MAC_S,
+        json!({"command": "enqueue", "item": {"type": "url", "url": url}}),
+    )
+    .await;
+    let strm = tokio::task::block_in_place(|| sb.expect_strm(b's', Duration::from_secs(5)));
+    let audio = tokio::task::block_in_place(|| fetch_stream(http, &strm));
+    let heard = dir.path().join("heard.flac");
+    std::fs::write(&heard, &audio).unwrap();
+    let channels = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-show_entries", "stream=channels"])
+        .args(["-of", "csv=p=0"])
+        .arg(&heard)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&channels.stdout).trim(), "2");
+    // how loud the left channel is above 1.5 kHz: the speech, when it is there
+    let speech = std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-nostdin", "-i"])
+        .arg(&heard)
+        .args(["-af", "pan=mono|c0=c0,highpass=f=1500,volumedetect"])
+        .args(["-f", "null", "-"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&speech.stderr).to_string();
+    let level: f64 = said
+        .split("mean_volume: ")
+        .nth(1)
+        .and_then(|s| s.split(' ').next())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| panic!("no level in {said}"));
+    assert!(level > -40.0, "the speech is at {level} dB");
+}
+
 pub(crate) const SUBTITLES: &str = "1\n00:00:01,000 --> 00:00:03,000\nFirst line\n\n\
                          2\n00:00:41,000 --> 00:00:43,000\nForty-one\n";
 

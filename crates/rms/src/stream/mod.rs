@@ -491,11 +491,18 @@ fn open_video(
         } else {
             0
         };
-        if let Some(i) = a.iter().position(|x| x == "-dn").filter(|_| delay > 0) {
-            a.splice(
-                i + 1..i + 1,
-                ["-af".to_string(), format!("adelay={delay}:all=1")],
-            );
+        if let Some(i) = a.iter().position(|x| x == "-dn") {
+            // Stereo, as the stream with the picture has it.  A film's surround sound sent
+            // as it is has its speech in the centre channel, and a player with two
+            // speakers plays the front left and right: effects and music without a word.
+            let mut more = Vec::new();
+            if !a.iter().any(|x| x == "-ac") {
+                more.extend(["-ac".to_string(), "2".to_string()]);
+            }
+            if delay > 0 {
+                more.extend(["-af".to_string(), format!("adelay={delay}:all=1")]);
+            }
+            a.splice(i + 1..i + 1, more);
         }
         a
     } else {
